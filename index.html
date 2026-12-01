@@ -35,6 +35,8 @@
   .msg time { color:var(--sub); font-size:13px; }
   .err { color:#dc2626; font-size:14px; min-height:20px; }
   footer { max-width:880px; margin:0 auto; padding:48px 20px; color:var(--sub); font-size:14px; }
+  .row button { white-space:nowrap; flex-shrink:0; margin:0; }
+  @media (max-width:560px) { .row { flex-wrap:wrap; } .row input:first-child { max-width:none; flex:1 1 100%; } .row input { flex:1 1 auto; } }
 </style>
 </head>
 <body>
@@ -104,29 +106,71 @@
 <footer>© 2026 박태경</footer>
 
 <script>
-// 방명록: 현재는 화면에서만 동작합니다. (이후 AppSync + DynamoDB 연동으로 교체)
+// 방명록: AWS AppSync(GraphQL) -> DynamoDB
+// API 키는 공개용(읽기/쓰기 2개 연산만 허용, 만료일 있음). 서버 리졸버에서 다시 검증한다.
+const GQL_URL = "https://arb6vw266zfedjhxokcyzxyjzy.appsync-api.ap-northeast-2.amazonaws.com/graphql";
+const API_KEY = "da2-tho443qwxrahrhyoadvgxdbiiq";
 const list = document.getElementById('gb-list');
-const items = [];
-function render() {
+const err = document.getElementById('gb-err');
+const form = document.getElementById('gb-form');
+const btn = form.querySelector('button');
+
+async function gql(query, variables) {
+  const r = await fetch(GQL_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-api-key': API_KEY },
+    body: JSON.stringify({ query, variables })
+  });
+  const j = await r.json();
+  if (j.errors && j.errors.length) throw new Error(j.errors[0].message);
+  return j.data;
+}
+
+function render(items) {
   list.innerHTML = '';
-  items.slice().reverse().forEach(m => {
+  if (!items.length) { list.innerHTML = '<p class="sub">아직 방명록이 없습니다. 첫 글을 남겨 주세요!</p>'; return; }
+  items.forEach(m => {
     const d = document.createElement('div'); d.className = 'msg';
     const b = document.createElement('b'); b.textContent = m.name;
-    const t = document.createElement('time'); t.textContent = m.time;
-    const p = document.createElement('div'); p.textContent = m.msg;
+    const t = document.createElement('time'); t.textContent = new Date(m.createdAt).toLocaleString('ko-KR');
+    const p = document.createElement('div'); p.textContent = m.message;
     d.append(b, t, p); list.appendChild(d);
   });
 }
-document.getElementById('gb-form').addEventListener('submit', e => {
+
+async function load() {
+  try {
+    let all = [], token = null;
+    do {   // 등록된 모든 방명록: 다음 페이지가 없을 때까지 반복
+      const data = await gql('query List($limit:Int,$t:String){ listMessages(limit:$limit, nextToken:$t){ items{ id name message createdAt } nextToken } }', { limit: 100, t: token });
+      all = all.concat(data.listMessages.items);
+      token = data.listMessages.nextToken;
+    } while (token);
+    render(all);
+  } catch (e) {
+    list.innerHTML = '<p class="err">방명록을 불러오지 못했습니다. (' + e.message + ')</p>';
+  }
+}
+
+form.addEventListener('submit', async e => {
   e.preventDefault();
   const name = document.getElementById('gb-name').value.trim();
   const msg = document.getElementById('gb-msg').value.trim();
-  const err = document.getElementById('gb-err');
   if (!name || !msg) { err.textContent = '이름과 메시지를 모두 입력해 주세요.'; return; }
   err.textContent = '';
-  items.push({ name, msg, time: new Date().toLocaleString('ko-KR') });
-  e.target.reset(); render();
+  btn.disabled = true; btn.textContent = '등록 중…';
+  try {
+    await gql('mutation Add($n:String!,$m:String!){ addMessage(name:$n, message:$m){ id } }', { n: name, m: msg });
+    form.reset();
+    await load();          // 저장 후 목록 다시 불러오기 (최신순)
+  } catch (e2) {
+    err.textContent = e2.message;
+  } finally {
+    btn.disabled = false; btn.textContent = '등록';
+  }
 });
+
+load();
 </script>
 </body>
 </html>

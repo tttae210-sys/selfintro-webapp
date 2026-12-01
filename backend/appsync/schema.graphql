@@ -1,0 +1,26 @@
+type Message {
+  id: ID!
+  name: String!
+  message: String!
+  createdAt: AWSDateTime!
+}
+
+# 페이지 단위 조회 결과 (nextToken이 있으면 다음 페이지가 남아 있음)
+type MessagePage {
+  items: [Message!]!
+  nextToken: String
+}
+
+type Query {
+  # 최신순 방명록 목록
+  listMessages(limit: Int, nextToken: String): MessagePage!
+}
+
+type Mutation {
+  addMessage(name: String!, message: String!): Message!
+}
+
+schema {
+  query: Query
+  mutation: Mutation
+}
